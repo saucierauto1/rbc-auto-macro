@@ -1,8 +1,8 @@
 """Stage 5: the agent's current state, when it started, and its timeout.
 
 Which state to be in comes from the confirmed screen (see ``rbc_agent/agent.py``);
-this class only records changes and says when a state has lasted longer than
-``timeouts_s`` allows, so no state can hang forever.
+this class records the state and when it was entered. The agent uses the
+state's ``timeouts_s`` to retry a click that changed nothing.
 """
 
 from __future__ import annotations
@@ -26,11 +26,3 @@ class StateMachine:
         self.state = state
         self.entered_at = self._clock.now()
         return True
-
-    @property
-    def elapsed_s(self) -> float:
-        return self._clock.now() - self.entered_at
-
-    def timed_out(self) -> bool:
-        limit = self.cfg.timeout_for(self.state)
-        return limit is not None and self.elapsed_s > limit

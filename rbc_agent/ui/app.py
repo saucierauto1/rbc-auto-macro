@@ -268,6 +268,10 @@ class ControlPanel:
         self.debug_var = tk.BooleanVar(value=self.cfg_mgr.config.debug.enabled)
         ttk.Checkbutton(bar, text="Debug mode", variable=self.debug_var,
                         command=self._toggle_debug).pack(side="left", padx=8)
+        # Off on every start and never saved: clicking is switched on by hand each time.
+        self.click_var = tk.BooleanVar(value=False)
+        self.chk_click = ttk.Checkbutton(bar, text="🖱 Watch also clicks menus + hotbar", variable=self.click_var)
+        self.chk_click.pack(side="left", padx=8)
 
         logf = ttk.Frame(tab)
         logf.pack(fill="both", expand=True)
@@ -785,6 +789,7 @@ class ControlPanel:
         try:
             from ..game.perceive import Perceiver
             from ..perception.debug_dump import DebugDumper, draw_box
+            from ..perception.window import Rect
             from .screen_report import describe
             if self.rules is None:
                 raise RuntimeError("data/rbc_rules.json didn't load (see the log above)")
@@ -796,10 +801,12 @@ class ControlPanel:
                 marked = r.image.copy()
                 for rect in r.raw.boxes.values():
                     draw_box(marked, rect, (50, 182, 242))
+                for x, y in eyes.click_points(r):        # red squares: where the bot would click
+                    draw_box(marked, Rect(x - 7, y - 7, 15, 15), (40, 40, 255), 3)
                 dump = DebugDumper(cfg)
                 dump.save(r.image, f"read_{r.raw.kind}_clean")    # boxes would hide the anchor
                 p = dump.save(marked, f"read_{r.raw.kind}")
-                self.log.system(f"Picture of the boxes that were read: {p}")
+                self.log.system(f"Picture of what was read (yellow) and where the bot would click (red): {p}")
         except Exception as exc:  # show any failure in the log, never crash the GUI
             self.log.error(f"Read screen failed: {exc}")
         self.root.after(0, lambda: self.btn_read.configure(state="normal", text=READ_LABEL))
@@ -811,18 +818,30 @@ class ControlPanel:
             self.btn_watch.configure(state="disabled", text="👁 stopping…")
             return
         self._watch_token = CancelToken()
-        for b in (self.btn_read, self.btn_shot):
+        live = self.click_var.get()
+        for b in (self.btn_read, self.btn_shot, self.chk_click):
             b.configure(state="disabled")
         self.btn_watch.configure(text="👁 Stop watching")
-        self.log.action("Watching: play normally. The log shows what the bot would do on each screen (it presses nothing)")
-        threading.Thread(target=self._watch_loop, args=(self._watch_token,), daemon=True).start()
+        if live:
+            key = self.cfg_mgr.config.hotkeys.emergency_stop
+            self.log.warning(f"Watch is CLICKING: the bot clicks the RBC menus and presses hotbar keys while "
+                             f"Roblox is in front. You still move. Press {key} to stop at any time.")
+        else:
+            self.log.action("Watching: play normally. The log shows what the bot would do on each screen "
+                            "(it presses nothing)")
+        threading.Thread(target=self._watch_loop, args=(self._watch_token, live), daemon=True).start()
 
-    def _watch_loop(self, token: CancelToken) -> None:
+    def _watch_loop(self, token: CancelToken, live: bool = False) -> None:
         cfg = self.cfg_mgr.config
+        ctl = None
         try:
-            from ..agent import Agent, DryRunActor
+            from ..agent import Agent, DryRunActor, LiveActor
             from ..core.errors import AutomationCancelled
             from ..game.perceive import Perceiver
+            from ..input.controller import InputController, SendInputBackend, watch_stop_key
+            if live:   # first, so this thread is DPI aware before it reads the window position
+                ctl = InputController(cfg.input, SendInputBackend(), token)
+                watch_stop_key(cfg.hotkeys.emergency_stop, token)
             if self.rules is None:
                 raise RuntimeError("data/rbc_rules.json didn't load (see the log above)")
 
@@ -834,22 +853,27 @@ class ControlPanel:
                     action=f"{state.value} · {'?' if gs.cogs is None else gs.cogs} Cogs{t}")
 
             with Perceiver(cfg, self.rules) as eyes:   # created and closed in this thread
-                agent = Agent(cfg, self.rules, eyes.catalog, eyes, DryRunActor(self.log), self.log)
-                self.status.publish(status="WATCHING")
+                actor = LiveActor(ctl, eyes, self.log) if ctl else DryRunActor(self.log)
+                agent = Agent(cfg, self.rules, eyes.catalog, eyes, actor, self.log)
+                self.status.publish(status="CLICKING" if ctl else "WATCHING")
                 try:
                     agent.run_until_stopped(token, show)
                 except AutomationCancelled:
-                    pass
+                    if token.stop_reason != "watch stopped":
+                        self.log.action(f"Stopped: {token.stop_reason}")
         except Exception as exc:  # show any failure in the log, never crash the GUI
-            self.log.error(f"Watch failed: {exc}")
+            self.log.error(f"Watch stopped: {exc}")
         finally:
+            if ctl is not None:
+                ctl.release_all()               # never leave a key or the mouse button held down
+            token.stop("watch ended")           # ends the stop-key thread too
             self.status.publish(status="IDLE", action="")
             self._watch_done.set()          # _tick (GUI thread) resets the buttons; no Tk calls from here
 
     def _watch_stopped(self) -> None:
         self._watch_token = None
         self.btn_watch.configure(state="normal", text=WATCH_LABEL)
-        for b in (self.btn_read, self.btn_shot):
+        for b in (self.btn_read, self.btn_shot, self.chk_click):
             b.configure(state="normal")
         self.log.action("Stopped watching")
 
@@ -962,7 +986,7 @@ class ControlPanel:
                 self._value_labels[label].configure(text=value)
             self._shown_version = version
             st = snap.status
-            col = {"IDLE": MUTED, "RUNNING": OK, "PAUSED": WARN, "STOPPED": BAD}.get(st, ACCENT)
+            col = {"IDLE": MUTED, "RUNNING": OK, "PAUSED": WARN, "CLICKING": WARN, "STOPPED": BAD}.get(st, ACCENT)
             self.pill.configure(text=f" {st} ", fg=col)
         if self._watch_done.is_set():
             self._watch_done.clear()
