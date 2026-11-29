@@ -58,7 +58,18 @@ architecture notes, implementation, how to run, how to test, and known limitatio
   `actor.live`; DryRunActor logs "Would …". Watch runs the Agent. RunState's confirmation key now
   includes parsed offers, so a changed set of cards needs `confirm_frames` reads. Drives are not
   in the engine (no drive shop seen on screen yet).
-- **Next: Stage 6** (input: an actor with `live = True` that turns Decisions into clicks/keys).
+- **Stage 6 done (0.7.0):** `input/controller.py` (SendInputBackend: SetCursorPos + 1 px wiggle,
+  scan-code keys, thread DPI aware; FakeInput for tests; InputController click/tap with `finally`
+  release + `release_all`; `watch_stop_key` polls `hotkeys.emergency_stop`, works while paused).
+  Click points `dialog.clicks` in `data/rbc_screens.json`; `ScreenReader.click_point`, placed from
+  the green bar's vertical centre (rounded corners skew its top at small sizes).
+  `Perceiver.click_target` refuses unless the last read showed that dialog, Roblox is in front and
+  the window size is unchanged. `agent.LiveActor`; Agent in live mode acts on the first decision
+  only, skips LOCK (state unreadable), retries only after `timeout_for(state)` AND a confirmed read
+  newer than the click, raises RecoveryExhausted after `recovery.max_consecutive_failures`.
+  Dashboard checkbox "Watch also clicks" (off every start, never saved). Read screen draws red
+  click marks. Not verified in a live game yet: whether a card/row click is what selects/buys.
+- **Next: Stage 7** (movement: walking to fields).
 
 ## Game facts (see data/rbc_rules.json)
 25 rounds, 300 s each, bonus Cogs under 3:45 (225 s). Each round: quest choice (1 of 2,
