@@ -5,3 +5,4 @@ logs/*
 debug/*
 !debug/.gitkeep
 config/config.json
+config/routes.json

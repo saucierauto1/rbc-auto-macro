@@ -116,7 +116,15 @@
     "recenter_interval_s": 30.0,
     "farm_pattern": "snake",
     "pattern_scale": 1.0,
-    "route_reference_speed": 1.0
+    "route_reference_speed": 1.0,
+    "reset_keys": [
+      "esc",
+      "r",
+      "enter"
+    ],
+    "reset_key_gap_s": 0.4,
+    "respawn_wait_s": 8.0,
+    "record_max_s": 180.0
   },
   "input": {
     "key_bindings": {

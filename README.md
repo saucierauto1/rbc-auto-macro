@@ -77,6 +77,17 @@ full design, the state table and the capability matrix.
 * `input/controller.py`: Windows SendInput, held keys/mouse released on every stop. Click points are
   in `data/rbc_screens.json` and move with the green bar like the text boxes.
 
+## Stage 7 (in progress): routes to fields
+* **Farming tab → Routes to fields.** Pick a field, press **⏺ Record**, click into Roblox. The bot
+  resets your character (you respawn at your hive); walk to the field with your normal keys,
+  turning only with **,** and **.**, and press **F10** when you stand in the middle. **▶ Test** resets
+  and walks the route by itself. A good route ends in the same spot every time.
+* Only the movement keys from the Controls tab are recorded, and only while Roblox is in front.
+* Routes are saved in `config/routes.json`. **When you update, copy your whole `config` folder**
+  into the new RBCAgent folder (it holds your settings and your routes).
+* Playback uses the recorded timing: if your movespeed changes a lot (upgrades, toxin), a route
+  can end short or long.
+
 ## Control panel tabs
 | Tab | What you set |
 |---|---|

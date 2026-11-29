@@ -51,6 +51,8 @@ QUEST_LABELS = {
 SHOT_LABEL = "📸 Screenshot"
 READ_LABEL = "🔍 Read screen"
 WATCH_LABEL = "👁 Watch"
+REC_LABEL = "⏺ Record"
+PLAY_LABEL = "▶ Test"
 DRIVE_LABELS = {"red": "Red Drive", "blue": "Blue Drive", "white": "White Drive", "glitched": "Glitched Drive"}
 HOTKEYS = [f"F{i}" for i in range(1, 13)] + ["PAUSE", "SCROLL_LOCK", "INSERT", "HOME", "END"]
 RARITY_TAG = {"common": "C", "rare": "R", "epic": "E", "legendary": "L", "mythic": "M", "event": "Ev"}
@@ -819,7 +821,7 @@ class ControlPanel:
             return
         self._watch_token = CancelToken()
         live = self.click_var.get()
-        for b in (self.btn_read, self.btn_shot, self.chk_click):
+        for b in (self.btn_read, self.btn_shot, self.chk_click, self.btn_rec, self.btn_play, self.btn_del):
             b.configure(state="disabled")
         self.btn_watch.configure(text="👁 Stop watching")
         if live:
@@ -873,9 +875,116 @@ class ControlPanel:
     def _watch_stopped(self) -> None:
         self._watch_token = None
         self.btn_watch.configure(state="normal", text=WATCH_LABEL)
-        for b in (self.btn_read, self.btn_shot, self.chk_click):
+        for b in (self.btn_read, self.btn_shot, self.chk_click, self.btn_rec, self.btn_play, self.btn_del):
             b.configure(state="normal")
         self.log.action("Stopped watching")
+
+    # ------------------------------------------------------------ routes (Farming tab)
+    def _show_routes(self) -> None:
+        from ..input.routes import load_routes
+        try:
+            routes = load_routes()
+        except (OSError, ValueError, KeyError) as exc:
+            self.routes_label.configure(text=f"routes.json can't be read: {exc}")
+            return
+        text = ", ".join(f"{f} ({r.duration_s:.0f} s{', mouse turned!' if r.mouse_turned else ''})"
+                         for f, r in sorted(routes.items()))
+        self.routes_label.configure(text="Recorded: " + (text or "none yet"))
+
+    def _route_delete(self) -> None:
+        from ..input.routes import delete_route
+        field = self.route_field.get()
+        if field and messagebox.askyesno("Delete route", f"Delete the route to {field}?"):
+            if delete_route(field):
+                self.log.config(f"Route to {field} deleted")
+            self._show_routes()
+
+    def _route_job(self, kind: str) -> None:
+        if self._route_token is not None:              # the button is a Stop button while running
+            self._route_token.stop("stopped from the window")
+            return
+        field = self.route_field.get()
+        if not field:
+            messagebox.showinfo("Routes", "Pick a field first.")
+            return
+        if kind == "test":
+            from ..input.routes import load_routes
+            if field not in load_routes():
+                messagebox.showinfo("Routes", f"There is no route to {field} yet. Record one first.")
+                return
+        self._route_token = CancelToken()
+        busy = self.btn_rec if kind == "record" else self.btn_play
+        for b in (self.btn_rec, self.btn_play, self.btn_del, self.btn_watch):
+            if b is not busy:
+                b.configure(state="disabled")
+        busy.configure(text="⏹ Stop")
+        threading.Thread(target=self._route_worker, args=(kind, field, self._route_token), daemon=True).start()
+
+    def _route_worker(self, kind: str, field: str, token: CancelToken) -> None:
+        cfg = self.cfg_mgr.config
+        ctl = None
+        key = cfg.hotkeys.emergency_stop
+        try:
+            from ..core.errors import AutomationCancelled
+            from ..core.timing import interruptible_sleep
+            from ..input.controller import InputController, SendInputBackend, vk_for, watch_stop_key
+            from ..input.routes import load_routes, play_route, record_route, reset_character, save_route
+            from ..perception.window import find_window, refresh
+            ctl = InputController(cfg.input, SendInputBackend(), token)   # first: makes this thread DPI aware
+            delay = cfg.capture.screenshot_delay_s
+            self.log.action(f"{'Recording' if kind == 'record' else 'Testing'} the route to {field} in {delay} s: "
+                            f"click into Roblox now. {key} stops.")
+            try:
+                interruptible_sleep(delay, token=token)
+                win = find_window(cfg.window.title_contains, cfg.window.process_name)
+                if win is None:
+                    raise RuntimeError("Roblox window not found")
+
+                def focused() -> bool:
+                    w = refresh(win)
+                    return w is not None and w.focused
+                if not focused():
+                    raise RuntimeError("Roblox is not the window in front; click into it during the countdown")
+                watch_stop_key(key, token)               # from here on the stop key works, reset included
+                if kind == "test":
+                    play_route(load_routes()[field], ctl, cfg, focused)
+                    self.log.action(f"Route to {field} done. Are you in the middle of {field}? Test it twice: "
+                                    "it should end in the same spot both times.")
+                    return
+                reset_character(ctl, cfg, focused)
+                import ctypes
+                get = ctypes.windll.user32.GetAsyncKeyState
+                self.log.action(f"Recording: walk to {field} now. Press {key} when you stand in the middle of it.")
+                # The stop key (or the Stop button) ends the recording, and the route is saved.
+                route = record_route(field, cfg, token, is_down=lambda vk: bool(get(vk) & 0x8000),
+                                     focused=focused, vk_for=vk_for)
+                if not route.events:
+                    self.log.warning("Nothing was recorded (no movement keys pressed in Roblox). Not saved.")
+                    return
+                save_route(route)
+                self.log.action(f"Route to {field} saved: {route.duration_s:.1f} s, {len(route.events)} key changes")
+                if route.mouse_turned:
+                    self.log.warning("You turned the camera with the mouse while recording. That can't be "
+                                     "replayed, so the route will probably go wrong. Record it again turning "
+                                     "with , and . only.")
+            except AutomationCancelled:
+                self.log.action(f"Route {kind} stopped ({token.stop_reason})")
+        except Exception as exc:  # show any failure in the log, never crash the GUI
+            self.log.error(f"Route {kind} failed: {exc}")
+        finally:
+            if ctl is not None:
+                ctl.release_all()
+            token.stop("route job ended")
+            self._route_done.set()              # _tick resets the buttons; no Tk calls from here
+
+    def _route_stopped(self) -> None:
+        self._route_token = None
+        self.btn_rec.configure(text=REC_LABEL, state="normal")
+        self.btn_play.configure(text=PLAY_LABEL, state="normal")
+        self.btn_del.configure(state="normal")
+        if self._watch_token is None:
+            self.btn_watch.configure(state="normal")
+        self._show_routes()
 
     def _shot_worker(self) -> None:
         cfg = self.cfg_mgr.config
@@ -935,6 +1044,27 @@ class ControlPanel:
         self._num(("movement", "stuck_window_s"), "Stuck if no motion for (s)", sec, 3, 0.5, 10, 0.5, True)
         self._num(("movement", "max_corrective_attempts"), "Unstuck attempts", sec, 4, 0, 10)
 
+        sec = self._section(body, "Routes to fields (you teach the bot the way)")
+        ttk.Label(sec, wraplength=760, style="Muted.TLabel", text=(
+            "Record: the bot resets your character (you respawn at your hive), then you walk to the "
+            "field with your normal keys. Turn the camera with , and . only (mouse turning can't be "
+            "recorded). Stand in the middle of the field and press the emergency-stop key to finish. "
+            "Test: the bot resets and walks the route by itself.")).grid(row=0, column=0, columnspan=5, sticky="w")
+        self.route_field = tk.StringVar(value="")
+        fields = sorted(self.rules.fields) if self.rules else []
+        ttk.Combobox(sec, textvariable=self.route_field, values=fields, state="readonly",
+                     width=24).grid(row=1, column=0, sticky="w", pady=8)
+        self.btn_rec = ttk.Button(sec, text=REC_LABEL, command=lambda: self._route_job("record"))
+        self.btn_play = ttk.Button(sec, text=PLAY_LABEL, command=lambda: self._route_job("test"))
+        self.btn_del = ttk.Button(sec, text="🗑 Delete", command=self._route_delete)
+        for i, b in enumerate((self.btn_rec, self.btn_play, self.btn_del)):
+            b.grid(row=1, column=i + 1, padx=(8, 0))
+        self.routes_label = ttk.Label(sec, text="", wraplength=760)
+        self.routes_label.grid(row=2, column=0, columnspan=5, sticky="w")
+        self._route_token: CancelToken | None = None
+        self._route_done = threading.Event()
+        self._show_routes()
+
         sec = self._section(body, "Tokens")
         for i, k in enumerate(("generic", "boost", "haste", "focus", "inspire", "bomb", "link")):
             self._num(("tokens", "values", k), k.title(), sec, i // 2, 0, 200, 5, True, col=(i % 2) * 3)
@@ -991,6 +1121,9 @@ class ControlPanel:
         if self._watch_done.is_set():
             self._watch_done.clear()
             self._watch_stopped()
+        if self._route_done.is_set():
+            self._route_done.clear()
+            self._route_stopped()
         self._drain_log()
         self.root.after(100, self._tick)
 
