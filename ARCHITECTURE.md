@@ -242,8 +242,8 @@ Stage 1 uses **only the standard library**, so it runs anywhere.
 | 3 | Basic perception | OCR, RBC screen reader (anchor-based, no calibration needed), Read screen button. Templates moved to stage 10, scheduler to stage 5 | **done** |
 | 4 | Game-state models | RunState (confirmed reads, round plausibility, run memory) → immutable GameState; Watch button. Token/Buff models move to stage 10 | **done** |
 | 5 | State machine | StateMachine (state + timeout), Agent loop (read → track → state → decide → act, once per screen content), pure `decide()` engine, dry-run actor in Watch | **done** |
-| 6 | Input controller | SendInput, held-key ledger, stop_all_input | next |
-| 7 | Movement | routes, checkpoints, stuck detection, re-centring | |
+| 6 | Input controller | SendInput controller + release_all, stop key, LiveActor (one click, then wait for the screen; verified retries), click points in rbc_screens.json, opt-in in Watch | **done** |
+| 7 | Movement | routes, checkpoints, stuck detection, re-centring | next |
 | 8 | RBC detection | round/shop/end screen classifiers | |
 | 9 | Hive analysis | hive scan + manual profile fallback | |
 | 10 | Token detection | colour prefilter + templates + scoring | |

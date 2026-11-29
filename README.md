@@ -4,10 +4,11 @@ A state-aware Robo Bear Challenge agent for Bee Swarm Simulator that uses only
 the screen and normal keyboard/mouse input. See **ARCHITECTURE.md** for the
 full design, the state table and the capability matrix.
 
-**Current stage: 5 of 16 (the bot decides what to do) + settings GUI and decision logic.**
+**Current stage: 6 of 16 (the bot can click the RBC menus) + settings GUI and decision logic.**
 
-> **Why START doesn't run anything yet:** this build can read the game and decide what to do,
-> but can't press keys or click yet (stages 6-8). Use **👁 Watch** to see its decisions live. START opens a pre-flight
+> **Why START doesn't run anything yet:** the bot can't walk to fields yet (stages 7-8). Use
+> **👁 Watch** to see its decisions live, and tick **🖱 Watch also clicks menus + hotbar** to let it
+> click the quest, bee and upgrade screens and press hotbar keys while you move. START opens a pre-flight
 > check that lists exactly what is ready and what is still missing. Everything you
 > set in the tabs is saved to `config/config.json` and will be used once those stages land.
 
@@ -62,6 +63,20 @@ full design, the state table and the capability matrix.
 * Hotbar: `round_start` slots fire in the first `hotbar.round_start_window_s` seconds of a
   round. "While farming" / "at hive" slots wait for Stage 7 (the bot doesn't know where it is yet).
 
+## Stage 6: clicking (opt-in)
+> ⚠️ **Clicking is off until you tick 🖱 *Watch also clicks menus + hotbar*** on the Dashboard. It is
+> off again every time the app starts. Press **F10** (Controls tab → emergency stop) to stop at once.
+* With the box ticked, 👁 Watch clicks the quest card, the bee and the upgrades it chose, presses
+  START ROUND, and presses hotbar keys during a round. You still move your character.
+* It only clicks while Roblox is the window in front, does **one** click, then waits for the
+  screen to change before deciding again. If nothing changed after the state's timeout (and a
+  fresh read proves it), it tries again, up to `recovery.max_consecutive_failures` times, then stops.
+* It never clicks LOCK (it can't see whether a row is already locked, and a second click unlocks).
+* 🔍 Read screen marks every click point in **red** on its picture. Check one picture from your
+  own window before you tick the box.
+* `input/controller.py`: Windows SendInput, held keys/mouse released on every stop. Click points are
+  in `data/rbc_screens.json` and move with the green bar like the text boxes.
+
 ## Control panel tabs
 | Tab | What you set |
 |---|---|
@@ -96,7 +111,7 @@ python main.py                         # open the control panel window
 python main.py --check-config          # validate your config, print a summary
 python main.py --print-config          # see the fully merged config
 python main.py --write-default-config  # regenerate config/default_config.json
-python -m pytest -q                    # run the test suite (115 tests)
+python -m pytest -q                    # run the test suite (132 tests)
 ```
 
 ## Configuring
