@@ -4,7 +4,7 @@ import pytest
 
 from rbc_agent.agent import Agent, DryRunActor, describe_decision
 from rbc_agent.core.config import parse_config
-from rbc_agent.core.errors import AutomationCancelled
+from rbc_agent.core.errors import AutomationCancelled, RecoveryExhausted
 from rbc_agent.core.states import AgentState
 from rbc_agent.core.timing import CancelToken, FakeClock
 from rbc_agent.decision.engine import Decision
@@ -49,6 +49,7 @@ class Log:
     def __init__(self):
         self.lines = []
 
+    def action(self, m): self.lines.append(("action", m))
     def state(self, m): self.lines.append(("state", m))
     def decision(self, m): self.lines.append(("decision", m))
     def recovery(self, m): self.lines.append(("recovery", m))
@@ -63,6 +64,7 @@ class Recorder:
 
     def act(self, d):
         self.done.append(d)
+        return True
 
 
 def agent(screens, overrides=None, live=False, clock=None):
@@ -166,3 +168,88 @@ def test_dry_run_actor_text_and_loop_stops():
     with pytest.raises(AutomationCancelled):
         a.run_until_stopped(token, on_step)
     assert len(seen) == 3
+
+
+# ------------------------------------------------------------------ Stage 6: live mode
+def test_live_does_one_thing_then_waits_for_the_screen():
+    rows = [("Credit", "credit", 7), ("Crypto", "crypto", 9)]
+    after = [("Crypto", "crypto", 9)]
+    a, actor, clock = agent([shop(rows)] * 4 + [shop(after, cogs=27)] * 4, live=True)
+    steps(a, clock, 4)
+    assert [d.action for d in actor.done] == ["buy_upgrade"] and actor.done[0].what == "Credit"
+    assert a.run.snapshot().upgrades == (("credit", 1),)
+    steps(a, clock, 4)                                   # Cogs dropped: new content, decide again
+    assert [d.action for d in actor.done] == ["buy_upgrade", "buy_upgrade"]
+
+
+def test_live_skips_lock_and_does_the_next_thing():
+    cfg = {"upgrades": {"priority": ["nullify"], "lock_unaffordable_priority": True}}
+    a, actor, clock = agent([shop([("Nullify", "nullify", 99)], cogs=5)] * 3, cfg, live=True)
+    steps(a, clock, 3)
+    assert [d.action for d in actor.done] == ["start_round"]
+    assert any("Not locking Nullify" in m for m in a.log.of("decision"))
+
+
+def test_live_wait_clicks_nothing():
+    a, actor, clock = agent([quest(b=())] * 4, live=True)
+    steps(a, clock, 4)
+    assert actor.done == [] and any("quest B unreadable" in m for m in a.log.of("decision"))
+
+
+def test_no_retry_without_a_fresh_read_after_the_click():
+    unknown = ScreenState("unknown")
+    a, actor, clock = agent([quest()] * 3 + [unknown] * 40, live=True)
+    steps(a, clock, 25)                                  # reads fail after the click: never re-click
+    assert [d.action for d in actor.done] == ["choose_quest"] and not a.log.of("recovery")
+
+
+def test_gives_up_after_max_failures():
+    a, actor, clock = agent([quest()] * 200, {"recovery": {"max_consecutive_failures": 2}}, live=True)
+    with pytest.raises(RecoveryExhausted):
+        steps(a, clock, 200)
+    assert [d.action for d in actor.done].count("choose_quest") == 3   # first try + 2 retries
+
+
+def test_refused_click_is_tried_again_next_read():
+    class Refuses(Recorder):
+        def act(self, d):
+            self.done.append(d)
+            return len(self.done) > 2                    # e.g. game window not in front twice
+    a, _, clock = agent([quest()] * 10, live=True)
+    a.actor = Refuses(live=True)
+    steps(a, clock, 6)
+    assert len(a.actor.done) == 3 and a._acted_at is not None
+
+
+def test_live_actor_refuses_unsafe_clicks_and_keys():
+    from rbc_agent.agent import LiveActor
+    from rbc_agent.decision.engine import Decision
+
+    class Eyes:
+        last = None
+        focused = True
+
+        def game_focused(self):
+            return self.focused
+
+        def click_target(self, kind, name, index=0):
+            return ((100 + index, 200), "") if self.focused else (None, "Roblox is not the window in front")
+
+    class Ctl:
+        def __init__(self):
+            self.calls = []
+
+        def click(self, x, y):
+            self.calls.append(("click", x, y))
+
+        def tap(self, k):
+            self.calls.append(("tap", k))
+    eyes, ctl, log = Eyes(), Ctl(), Log()
+    live = LiveActor(ctl, eyes, log)
+    assert live.act(Decision("choose_quest", 1, "Quest B")) and ctl.calls == [("click", 101, 200)]
+    assert not live.act(Decision("press_slot", 2, "2 (Glitter)"))          # no round on screen
+    eyes.focused = False
+    assert not live.act(Decision("pick_bee", 0, "Spicy Bee"))
+    assert not live.act(Decision("pick_bee", 0, "Spicy Bee"))
+    assert log.of("decision").count("Not clicking: Roblox is not the window in front") == 1   # said once
+    assert ctl.calls == [("click", 101, 200)]

@@ -97,8 +97,29 @@ class ScreenReader:
         ax0, ay0, ax1, ay1 = ref_anchor
         s = anchor.width / (ax1 - ax0) if scale_by == "width" else anchor.height / (ay1 - ay0)
         l, t, r, b = box[0], box[1] + dy, box[2], box[3] + dy
-        return Rect(int(anchor.left + (l - ax0) * s), int(anchor.top + (t - ay0) * s),
+        # Vertical position from the bar's centre: its rounded corners shave a few rows off the
+        # measured top and bottom alike, more at small sizes, so the centre is the stable point.
+        cy, ref_cy = anchor.top + anchor.height / 2, (ay0 + ay1) / 2
+        return Rect(int(anchor.left + (l - ax0) * s), int(cy + (t - ref_cy) * s),
                     max(1, int((r - l) * s)), max(1, int((b - t) * s)))
+
+    def click_point(self, kind: str, name: str, anchor: Rect, index: int = 0) -> tuple[int, int] | None:
+        """Where to click on a dialog, in frame pixels. None if the layout has no such point.
+
+        ``name`` is "card" (quest card ``index``), "row"/"lock" (bee or shop row ``index``),
+        "reroll" or "start_round".
+        """
+        dlg = self.layout["dialog"]
+        pts = dlg["clicks"].get(kind, {})
+        if name not in pts:
+            return None
+        x, y = pts[name]
+        if name == "card":
+            x += index * pts["card_pitch_x"]
+        elif name in ("row", "lock"):
+            y += index * pts["row_pitch"]
+        r = self._place([x, y, x + 1, y + 1], dlg["anchor"], anchor, dlg["scale_by"])
+        return r.left, r.top
 
     def _read_box(self, img: np.ndarray, rect: Rect, mode: str, psm: int) -> str:
         H, W = img.shape[:2]
