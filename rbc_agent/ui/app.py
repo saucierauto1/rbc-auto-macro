@@ -907,11 +907,14 @@ class ControlPanel:
         if not field:
             messagebox.showinfo("Routes", "Pick a field first.")
             return
-        if kind == "test":
-            from ..input.routes import load_routes
-            if field not in load_routes():
-                messagebox.showinfo("Routes", f"There is no route to {field} yet. Record one first.")
-                return
+        from ..input.routes import load_routes
+        have = field in load_routes()
+        if kind == "test" and not have:
+            messagebox.showinfo("Routes", f"There is no route to {field} yet. Record one first.")
+            return
+        if kind == "record" and have and not messagebox.askyesno(
+                "Routes", f"You already have a route to {field}. Record a new one and replace it?"):
+            return
         self._route_token = CancelToken()
         busy = self.btn_rec if kind == "record" else self.btn_play
         for b in (self.btn_rec, self.btn_play, self.btn_del, self.btn_watch):
