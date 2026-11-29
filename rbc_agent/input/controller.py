@@ -22,6 +22,18 @@ from ..core.timing import DEFAULT_CLOCK, CancelToken, Clock, interruptible_sleep
 # Virtual-key codes for the keys allowed as hotkeys (see HotkeysConfig).
 HOTKEY_VK = {**{f"F{i}": 0x6F + i for i in range(1, 13)},
              "PAUSE": 0x13, "SCROLL_LOCK": 0x91, "INSERT": 0x2D, "HOME": 0x24, "END": 0x23}
+# Keys with a name instead of a character (key_bindings, movement.reset_keys).
+NAMED_VK = {"space": 0x20, "esc": 0x1B, "enter": 0x0D, "tab": 0x09, "shift": 0x10, "backspace": 0x08}
+
+
+def vk_for(name: str) -> int:
+    """Windows virtual-key code for a key name ("w", "space", "esc", ",")."""
+    if name in NAMED_VK:
+        return NAMED_VK[name]
+    if len(name) != 1:
+        raise ValueError(f"unknown key name '{name}' (use one character or {', '.join(NAMED_VK)})")
+    import ctypes
+    return ctypes.windll.user32.VkKeyScanW(ord(name)) & 0xFF
 
 
 class InputBackend(Protocol):
@@ -103,8 +115,7 @@ class SendInputBackend:
         self._mouse(0x0002 if down else 0x0004)            # LEFTDOWN / LEFTUP
 
     def key(self, name: str, down: bool) -> None:
-        vk = 0x20 if name == "space" else self._user32.VkKeyScanW(ord(name)) & 0xFF
-        scan = self._user32.MapVirtualKeyW(vk, 0)
+        scan = self._user32.MapVirtualKeyW(vk_for(name), 0)
         flags = 0x0008 | (0 if down else 0x0002)           # SCANCODE (+ KEYUP)
         self._send(self._INPUT(1, self._U(ki=self._KEYBDINPUT(0, scan, flags, 0, 0))))
 
@@ -133,13 +144,43 @@ class InputController:
 
     def tap(self, key: str) -> None:
         self.token.check()
-        self.backend.key(key, True)
-        self.held_keys.add(key)
+        self.hold(key)
         try:
             self._pause(self.cfg.key_tap_ms)
         finally:
+            self.release(key)
+
+    def hold(self, key: str) -> None:
+        self.token.check()
+        self.backend.key(key, True)
+        self.held_keys.add(key)
+
+    def release(self, key: str) -> None:
+        if key in self.held_keys:
             self.backend.key(key, False)
             self.held_keys.discard(key)
+
+    def play(self, events: list[tuple[float, str, bool]], focused: Callable[[], bool]) -> None:
+        """Press/release keys at the given times (seconds from now), as recorded.
+
+        Checks that the game is in front before every event: if it isn't, everything is
+        released and WindowLostError is raised, so keys never go to another program.
+        """
+        from ..core.errors import WindowLostError
+        start = self._clock.now()
+        try:
+            for t, key, down in events:
+                wait = start + t - self._clock.now()
+                if wait > 0:
+                    interruptible_sleep(wait, token=self.token, clock=self._clock)
+                if not focused():
+                    raise WindowLostError("Roblox is not the window in front")
+                if down:
+                    self.hold(key)
+                else:
+                    self.release(key)
+        finally:
+            self.release_all()
 
     def release_all(self) -> None:
         """Let go of every key and the mouse button. Safe to call any time."""

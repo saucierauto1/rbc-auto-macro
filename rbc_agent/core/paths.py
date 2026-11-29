@@ -14,6 +14,7 @@ else:
 CONFIG_DIR: Path = PROJECT_ROOT / "config"
 DEFAULT_CONFIG_FILE: Path = CONFIG_DIR / "default_config.json"
 USER_CONFIG_FILE: Path = CONFIG_DIR / "config.json"
+ROUTES_FILE: Path = CONFIG_DIR / "routes.json"     # your recorded routes (not shipped)
 
 DATA_DIR: Path = PROJECT_ROOT / "data"
 RULES_FILE: Path = DATA_DIR / "rbc_rules.json"

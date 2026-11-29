@@ -225,6 +225,13 @@ class MovementConfig:
     # Characters move at different speeds depending on hive/buffs. Routes
     # are timed for this speed and rescaled at runtime from measured speed.
     route_reference_speed: float = 1.0
+    # Routes start from a reset: these Roblox keys reset the character (it respawns at your hive).
+    reset_keys: list[str] = field(default_factory=lambda: ["esc", "r", "enter"])
+    reset_key_gap_s: float = 0.4
+    # Seconds from pressing reset until you can walk again.
+    respawn_wait_s: float = 8.0
+    # Recording stops by itself after this long.
+    record_max_s: float = 180.0
 
     def validate(self) -> list[str]:
         p = []
@@ -238,6 +245,10 @@ class MovementConfig:
             p.append(f"farm_pattern '{self.farm_pattern}' unknown (snake/square/circle/stationary)")
         if not 0.1 <= self.pattern_scale <= 3.0:
             p.append("pattern_scale must be in [0.1, 3.0]")
+        if not self.reset_keys or self.reset_key_gap_s < 0 or not 0 <= self.respawn_wait_s <= 60:
+            p.append("reset_keys must not be empty, reset_key_gap_s >= 0, respawn_wait_s 0..60")
+        if not 5 <= self.record_max_s <= 600:
+            p.append("record_max_s must be 5..600")
         return p
 
 
