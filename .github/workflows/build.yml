@@ -15,6 +15,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Work out the version number
+        shell: bash
+        run: echo "BUILD=$((GITHUB_RUN_NUMBER + 16))" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:
@@ -62,8 +65,8 @@ jobs:
         if: github.ref == 'refs/heads/main'      # only main makes a public release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: RBC Agent build ${{ github.run_number }}
+          tag_name: build-${{ env.BUILD }}
+          name: RBC Agent build ${{ env.BUILD }}
           body: Download **RBCAgent.zip**, unzip it and run **RBCAgent.exe**. Tesseract OCR is included (tesseract folder).
           files: release/RBCAgent.zip
           make_latest: true
